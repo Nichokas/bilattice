@@ -48,20 +48,20 @@
 //! who sent a message, combine the two primitives. The recommended order for a
 //! messaging app is **sign-then-encrypt**:
 //!
-//! ```no_run
+//! ```
 //! # use bilattice::*;
-//! # fn demo() -> anyhow::Result<()> {
-//! let (enc_recipient, _) = generate_keypair()?;     // recipient's public keys
-//! let (_, sig_sender) = generate_keypair()?;        // sender's signing keys
+//! # fn main() -> anyhow::Result<()> {
+//! let (recipient, _) = generate_keypair()?;
+//! let (_, sender) = generate_keypair()?;
 //!
-//! // 1. sender signs the plaintext with their own signing key
-//! let signed = sign(b"hello".to_vec(), &sig_sender.kp_sec)?;
-//! // 2. serialize the signed blob, then encrypt it to the recipient
-//! let bytes = bincode_or_serde(&signed);            // your serializer of choice
-//! let envelope = encrypt_1_to_1(bytes, &enc_recipient.kp_pub)?;
-//! # let _ = envelope; Ok(())
-//! # }
-//! # fn bincode_or_serde(_: &SignedContent) -> Vec<u8> { Vec::new() }
+//! let signed = sign(b"hello".to_vec(), &sender.kp_sec)?;
+//! let envelope = encrypt_1_to_1(serde_json::to_vec(&signed)?, &recipient.kp_pub)?;
+//!
+//! let bytes = decrypt_1_to_1(envelope, &recipient)?;
+//! let received: SignedContent = serde_json::from_slice(&bytes)?;
+//! assert!(verify(&received, &sender.kp_pub).is_ok());
+//! assert_eq!(received.content, b"hello");
+//! # Ok(()) }
 //! ```
 //!
 //! Sign-then-encrypt keeps the signature *inside* the encrypted envelope, so the
@@ -355,7 +355,10 @@ impl SignKeypairPublic {
 impl Serialize for SignKeypairPublic {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut state = serializer.serialize_struct("SignKeypairPublic", 2)?;
-        state.serialize_field("dilithium", serde_bytes::Bytes::new(self.dilithium.as_ref()))?;
+        state.serialize_field(
+            "dilithium",
+            serde_bytes::Bytes::new(self.dilithium.as_ref()),
+        )?;
         state.serialize_field("ed25519", serde_bytes::Bytes::new(self.ed25519.as_bytes()))?;
         state.end()
     }
@@ -446,8 +449,19 @@ impl AsRef<[u8]> for MlDsaSecretKey {
 /// This keeps `oqs` out of the public client API for signature reconstruction:
 /// clients can persist / receive raw bytes and rebuild the signature with
 /// [`MlDsaSignature::from_bytes`] instead of calling `oqs::sig` directly.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MlDsaSignature(Vec<u8>);
+
+impl<'de> Deserialize<'de> for MlDsaSignature {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename = "MlDsaSignature")]
+        struct Raw(Vec<u8>);
+
+        let Raw(bytes) = Raw::deserialize(deserializer)?;
+        Self::from_bytes(bytes).map_err(serde::de::Error::custom)
+    }
+}
 
 impl MlDsaSignature {
     fn from_oqs(signature: sig::Signature) -> Self {

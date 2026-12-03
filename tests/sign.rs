@@ -108,3 +108,43 @@ fn ml_dsa_signature_rejects_too_long_bytes() -> Result<()> {
     assert!(MlDsaSignature::from_bytes(too_long).is_err());
     Ok(())
 }
+
+#[test]
+fn ml_dsa_signature_deserialization_enforces_length() -> Result<()> {
+    oqs::init();
+    let length = sig::Sig::new(sig::Algorithm::MlDsa65)?.length_signature();
+    for invalid_length in [length - 1, length + 1] {
+        let wire = serde_json::to_vec(&vec![0u8; invalid_length])?;
+        assert!(serde_json::from_slice::<MlDsaSignature>(&wire).is_err());
+    }
+
+    let (_, sender) = generate_keypair()?;
+    let signed = sign(b"saved message".to_vec(), &sender.kp_sec)?;
+    let wire = serde_json::to_vec(&signed)?;
+    let restored = serde_json::from_slice::<SignedContent>(&wire)?;
+    assert_eq!(restored, signed);
+    assert!(verify(&restored, &sender.kp_pub).is_ok());
+    Ok(())
+}
+
+#[test]
+fn verify_reports_each_failed_signature_independently() -> Result<()> {
+    let (_, sender) = generate_keypair()?;
+    let first = sign(b"first".to_vec(), &sender.kp_sec)?;
+    let second = sign(b"second".to_vec(), &sender.kp_sec)?;
+
+    let mixed = HybridSignature::from_parts(first.signature.dilithium, second.signature.ed25519);
+    let mut signed = SignedContent {
+        content: first.content,
+        signature: mixed,
+    };
+    let errors = verify(&signed, &sender.kp_pub).unwrap_err();
+    assert!(errors.dilithium.is_none());
+    assert!(errors.ed25519.is_some());
+
+    signed.content = second.content;
+    let errors = verify(&signed, &sender.kp_pub).unwrap_err();
+    assert!(errors.dilithium.is_some());
+    assert!(errors.ed25519.is_none());
+    Ok(())
+}
