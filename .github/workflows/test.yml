@@ -10,9 +10,14 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      CLANG_PATH: /usr/bin/clang-18
+      LIBCLANG_PATH: /usr/lib/llvm-18/lib
     steps:
       - uses: actions/checkout@v4
+      - name: Install Clang and matching libclang for oqs-sys
+        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-18-dev
       - name: Install stable Rust with rustfmt and Clippy
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --check
