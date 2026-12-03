@@ -128,6 +128,18 @@ fn ml_dsa_signature_deserialization_enforces_length() -> Result<()> {
 }
 
 #[test]
+fn ed25519_signature_keeps_its_wire_encoding() -> Result<()> {
+    let (_, sender) = generate_keypair()?;
+    let signed = sign(b"wire format".to_vec(), &sender.kp_sec)?;
+    let wire = serde_json::to_value(&signed.signature)?;
+    assert_eq!(
+        wire["ed25519"],
+        serde_json::to_value(signed.signature.ed25519_bytes().as_slice())?
+    );
+    Ok(())
+}
+
+#[test]
 fn verify_reports_each_failed_signature_independently() -> Result<()> {
     let (_, sender) = generate_keypair()?;
     let first = sign(b"first".to_vec(), &sender.kp_sec)?;

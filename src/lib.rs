@@ -82,12 +82,11 @@ use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use ed25519_dalek::ed25519::signature::Signer;
 use ed25519_dalek::{SigningKey as Ed25519Sec, VerifyingKey as Ed25519Pub};
-use hkdf::Hkdf;
+use hkdf::SimpleHkdf;
 use oqs::kem;
 use oqs::kem::{PublicKey as KyberPub, SecretKey as KyberSec};
 use oqs::sig;
 use oqs::sig::{PublicKey as DilithiumPub, SecretKey as DilithiumSec};
-use rand_core::OsRng;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha3::{Digest, Sha3_256};
@@ -521,10 +520,27 @@ impl AsRef<[u8]> for MlDsaSignature {
     }
 }
 
+// The wire format stores Ed25519 signatures as a 64-element tuple.
+mod ed25519_signature_wire {
+    use ed25519_dalek::Signature;
+    use hybrid_array::{Array, sizes::U64};
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(sig: &Signature, serializer: S) -> Result<S::Ok, S::Error> {
+        Array::<u8, U64>::from(sig.to_bytes()).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Signature, D::Error> {
+        let bytes = Array::<u8, U64>::deserialize(deserializer)?;
+        Ok(Signature::from_bytes(&bytes.0))
+    }
+}
+
 /// The two signatures that must travel and verify together.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HybridSignature {
     pub dilithium: MlDsaSignature,
+    #[serde(with = "ed25519_signature_wire")]
     pub ed25519: ed25519_dalek::Signature,
 }
 
@@ -655,7 +671,7 @@ fn derive_aead_key_material(
     ikm: &[u8],
     transcript_hash: &[u8; 32],
 ) -> Result<Zeroizing<[u8; KDF_OUTPUT_LEN]>> {
-    let hk = Hkdf::<Sha3_256>::new(Some(HKDF_SALT), ikm);
+    let hk = SimpleHkdf::<Sha3_256>::new(Some(HKDF_SALT), ikm);
 
     let mut info = Vec::new();
     info.extend_from_slice(AEAD_INFO_LABEL);
@@ -716,7 +732,7 @@ fn validate_x25519_public_key(public_key: &X25519Pub) -> Result<()> {
 /// ([`EncryptionKeypairPublic`], [`SignKeypairPublic`]) to your identity server;
 /// keep the secret halves on the device.
 ///
-/// Randomness comes from the OS CSPRNG ([`OsRng`]).
+/// Randomness comes from the OS CSPRNG.
 ///
 /// ```no_run
 /// # use bilattice::generate_keypair;
@@ -732,8 +748,6 @@ fn validate_x25519_public_key(public_key: &X25519Pub) -> Result<()> {
 pub fn generate_keypair() -> Result<(EncryptionKeypair, SignKeypair)> {
     oqs::init();
 
-    let mut rng = OsRng;
-
     let kem_alg = kem::Kem::new(KEM_ALGORITHM)?;
     let (kyber, kyber_secret) = kem_alg.keypair()?;
 
@@ -743,7 +757,9 @@ pub fn generate_keypair() -> Result<(EncryptionKeypair, SignKeypair)> {
     let x25519 = X25519Sec::random();
     let x25519_public = X25519Pub::from(&x25519);
 
-    let ed25519 = Ed25519Sec::generate(&mut rng);
+    let mut seed = Zeroizing::new([0u8; ed25519_dalek::SECRET_KEY_LENGTH]);
+    getrandom::fill(&mut seed[..])?;
+    let ed25519 = Ed25519Sec::from_bytes(&seed);
     let ed25519_public = ed25519.verifying_key();
 
     Ok((
@@ -920,7 +936,7 @@ pub fn encrypt_1_to_1(
     let key = &out[..AEAD_KEY_LEN];
     let nonce_bytes = &out[AEAD_KEY_LEN..];
     let cipher = chacha20poly1305_from_key(key)?;
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = <&Nonce>::try_from(nonce_bytes)?;
     let ciphertext = cipher
         .encrypt(nonce, content.as_ref())
         .map_err(|_| anyhow::anyhow!("ChaCha20Poly1305 encryption failed"))?;
@@ -994,7 +1010,7 @@ pub fn decrypt_1_to_1(
     let nonce_bytes = &out[AEAD_KEY_LEN..];
 
     let cipher = chacha20poly1305_from_key(key)?;
-    let nonce = Nonce::from_slice(nonce_bytes);
+    let nonce = <&Nonce>::try_from(nonce_bytes)?;
     cipher
         .decrypt(nonce, encrypted_content.ciphertext.as_slice())
         .map_err(|_| anyhow::anyhow!("ChaCha20Poly1305 decryption failed"))
