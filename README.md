@@ -180,7 +180,7 @@ vetted combiner if you reuse this crate for anything real.
 
 ### Signatures
 
-Hybrid: ML-DSA-65 (NIST FIPS 204) + Ed25519, signed in parallel. `verify`
+Each signed message carries an ML-DSA-65 (NIST FIPS 204) signature and an Ed25519 signature. `verify`
 requires **both** to pass (AND, not OR), and the Ed25519 side uses
 `verify_strict` to reject malleable / non-canonical signatures. Content
 signatures are domain-separated: Ed25519 signs a bilattice-prefixed message, and
@@ -203,6 +203,9 @@ recipient, conversation, or transcript context when that distinction matters.
 | `decrypt_1_to_1`  | V |
 | `sign`            | V |
 | `verify`          | V |
+
+Building the bundled liboqs on Linux requires a C toolchain, CMake, and libclang
+with its Clang resource headers. On Ubuntu, install `build-essential cmake libclang-dev`.
 
 Run `cargo doc -p bilattice --open` for the full API reference, or
 `cargo test -p bilattice` for primitive tests.
