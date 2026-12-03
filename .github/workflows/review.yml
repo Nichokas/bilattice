@@ -1,0 +1,17 @@
+name: Review bot
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: Nichokas/SDAT/.github/workflows/review-bot.yml@main
+    secrets: inherit
